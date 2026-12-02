@@ -2,6 +2,19 @@
 
 Adaptive Hybrid is a research prototype for changing a session’s cryptographic policy after its initial handshake. It explores whether endpoints can pay the cost of a backup key exchange up front, then switch primitives at a scheduled epoch boundary without another KEM exchange.
 
+## Findings
+
+**The adaptive swap is dominated by always using all three rails.** The prototype works as specified, but a simpler static design is at least as secure in every case modeled here, needs no detector, and costs almost nothing extra at runtime.
+
+- **Swap depends on the detector being right and early.** `verification/Combiner.pv` reveals only the rail secret that the selected policy has already dropped. When the attacker instead learns X25519 and one post-quantum secret of its choice, whatever the policy, the unchanged adaptive endpoint loses traffic-key secrecy. ProVerif's attack: the peers agree on `normal`, ML-KEM is broken before a swap certificate lands, and the X25519 + ML-KEM traffic key is exposed. [Model A](verification/experiments/A_adaptive_independent_break.pv)
+- **All three rails need no detector.** With the same attacker, deriving every traffic key from X25519, ML-KEM-768 and Classic McEliece keeps secrecy and injective agreement. [Model B](verification/experiments/B_always_all_rails.pv), [experiment notes](verification/experiments/README.md)
+- **The extra rail is effectively free once exchanged.** On one macOS arm64 host (Python 3.15.2, liboqs 0.16.0, median of 5 handshakes), HKDF over two rails took 3.02 µs and over three took 3.07 µs. The McEliece cost is paid at setup either way: 261,216 bytes, 136 ms keygen and 18 ms decapsulation.
+- **Skipping the preload doesn't rescue the idea.** A design that exchanges McEliece only at swap time saves those setup costs, but traffic sent before the swap is protected only by X25519 + ML-KEM. A recorded session stays exposed to a later ML-KEM break, which is the "record now, decrypt later" threat hybrid key exchange exists to stop. A real break is also usually discovered after the fact, so a detector cannot be relied on to act first.
+
+The parts that hold up independently are the quorum-signed policy stream, fork and replay handling, and fail-closed recovery from missing or lost history. Their natural use is a signed deprecation notice that forces a fresh full handshake, with every live rail always in the key derivation. That combination mostly reuses established ideas (threshold-signed update metadata, epoch-based group rekeying, deployed hybrid TLS key exchange), so developing it further as a new protocol would mostly re-implement existing designs.
+
+All results are symbolic or single-host measurements. They do not establish computational security, and the related literature on KEM combiners and crypto agility has not been surveyed here.
+
 ## Live demo
 
 Run from the repository root with Python 3.12+, `nats-server`, and the matching liboqs build described below. [Local setup](#run-locally)
